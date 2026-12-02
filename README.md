@@ -17,9 +17,9 @@ curl --fail http://127.0.0.1:18261/api/workflow
 
 | 用户 | 角色权限 |
 |---|---|
-| analyst | 导入观测、提交计算、浏览并下载已发布产物 |
+| analyst | 导入观测、装载机台/质检台账、确认对号、提交评分与计算、浏览并下载已发布产物 |
 | reviewer | 审核门槛、记录最终结论、读取审计、下载已发布产物 |
-| reader | 查看观测、运行摘要和已发布产物 |
+| reader | 查看观测、运行摘要、对号结果和已发布产物 |
 
 ## 按班次交接
 
@@ -45,6 +45,22 @@ curl --fail http://127.0.0.1:18261/api/auth/login \
 
 批准后可从 `GET /api/runs/{id}/release/work-plan` 获取分流后的交班计划。下游可按 `mode=all|routine|review` 筛选，并以 `limit` 和 `offset` 分页。每次分页都返回发布批次 SHA-256。
 
+## 机台与质检对号
+
+机台和质检各自按自己的件号记台账；同一件在两个台账里可能落在不同编号下。
+
+1. 值班员用 `POST /api/parts/records` 一次装载 `machine`、`qc` 与 `slips` 三类行。机台行带模次 `cycle_no` 和全部成型参数，质检行只带秒数（模次可选），复测单 `slips` 以 `slip_no` 为原号，`claimed` 表示已领。
+2. 晚到的对号记录用 `POST /api/parts/matches` 确认，把机台件号与质检件号认成同一件。同一组件号合并后，其各自申报的模次也并为同一模次。
+3. `GET /api/parts` 返回当前对号结果与分组，可用 `fit_cycles` 传入待评分模型已用于拟合的模次。未传时按模次做确定性留出切分。
+4. `POST /api/parts/scores` 冻结一次评分：按模次整组进训练或留出，留出件每件只评一次，并把当时的分组与读数写进快照。重复提交同一 `Idempotency-Key` 直接回读旧快照，不按最新对号重算；`GET /api/parts/scores/{id}` 同样回读原快照。
+
+规则要点：
+
+- 同一模次绝不跨训练与留出；留出件若被对号连到已用于拟合的模次，整个模次组退出留出，响应里的 `withdrawn_holdout_cycles` 列出退出的模次。
+- 两张已领复测单被晚到对号认成同一件时，两张按原号保留回执，该件只评一次；秒数不一致时该件进入待定，等质检定值，不拆成两条评分。
+- 质检读数优先于复测单与机台读数；同一件有多条质检记录时以最新 `recorded_at` 定值，唯独无法判定先后才视为分歧待定。
+- 对号确认与评分写操作共用事务级咨询锁，先提交者为准，后到者看到新状态。
+
 ## 观测与算法
 
 每行均需提供批次内唯一的 `id`。范围、参数默认值和错误由 `/api/workflow` 与 API 共同约束。
@@ -61,8 +77,8 @@ curl --fail http://127.0.0.1:18261/api/auth/login \
 
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
-- `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
+- `backend/src/domain/` 定义观测、算法、复核门槛、样本，以及 `partmatch.py` 的机台/质检对号与按模次分组评分。
+- `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询；对号与评分见 `routes/parts.py`、`services/parts.py`、`models/parts.py`。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
 - `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。
 

@@ -8,6 +8,7 @@ from src.domain import contract, decision
 from src.enums import Role
 from src.models import audit
 from src.principal import require
+from src.schemas import parts as part_schemas
 
 
 router = APIRouter(tags=["Operations"])
@@ -30,6 +31,11 @@ def workflow():
         "observation": contract.Observation.model_json_schema(),
         "parameters": contract.Parameters.model_json_schema(),
         "handoff_rule": decision.RULE,
+        "part_reconciliation": contract.RECONCILIATION,
+        "part_resource": "/api/parts",
+        "part_ledger": part_schemas.PartLedgerInput.model_json_schema(),
+        "part_match": part_schemas.MatchInput.model_json_schema(),
+        "part_score": part_schemas.ScoreInput.model_json_schema(),
     }
 
 
